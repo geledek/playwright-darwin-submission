@@ -1,0 +1,26 @@
+{
+  "name": "benefit-reimbursement-automation",
+  "version": "1.0.0",
+  "description": "Playwright automation tool for benefit reimbursement submissions using AI-powered receipt extraction",
+  "type": "module",
+  "main": "benefit-reimbursement-playwright.js",
+  "scripts": {
+    "start": "node benefit-reimbursement-playwright.js",
+    "install-deps": "npm install playwright @anthropic-ai/sdk inquirer dotenv && npx playwright install chrome"
+  },
+  "dependencies": {
+    "playwright": "^1.40.0",
+    "@anthropic-ai/sdk": "^0.27.0",
+    "inquirer": "^9.2.0",
+    "dotenv": "^16.3.0"
+  },
+  "keywords": [
+    "playwright",
+    "automation",
+    "receipt-processing",
+    "ai",
+    "benefit-reimbursement"
+  ],
+  "author": "",
+  "license": "MIT"
+}
