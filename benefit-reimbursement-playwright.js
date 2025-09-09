@@ -416,15 +416,45 @@ class BenefitReimbursementAutomation {
     console.log('🤖 Extracting data from receipt using Claude AI...');
     
     try {
-      // Read image file and convert to base64
-      const imageBuffer = readFileSync(imagePath);
-      const base64Image = imageBuffer.toString('base64');
+      // Read file and convert to base64
+      const fileBuffer = readFileSync(imagePath);
+      const base64Data = fileBuffer.toString('base64');
       
-      // Determine media type based on file extension
+      // Determine media type and content type based on file extension
       const extension = imagePath.split('.').pop().toLowerCase();
-      const mediaType = extension === 'png' ? 'image/png' : 'image/jpeg';
+      let mediaType, contentType;
       
-      // Call Claude API with vision capabilities
+      if (extension === 'pdf') {
+        mediaType = 'application/pdf';
+        contentType = 'document';
+      } else if (extension === 'png') {
+        mediaType = 'image/png';
+        contentType = 'image';
+      } else {
+        mediaType = 'image/jpeg';
+        contentType = 'image';
+      }
+      
+      console.log(`📄 Processing ${contentType} file: ${extension} (${mediaType})`);
+      
+      // Prepare content for Claude API
+      const contentItem = contentType === 'document' ? {
+        type: "document",
+        source: {
+          type: "base64",
+          media_type: mediaType,
+          data: base64Data
+        }
+      } : {
+        type: "image",
+        source: {
+          type: "base64",
+          media_type: mediaType,
+          data: base64Data
+        }
+      };
+      
+      // Call Claude API with vision/document capabilities
       const response = await anthropic.messages.create({
         model: config.claudeModel,
         max_tokens: 1024,
@@ -432,14 +462,7 @@ class BenefitReimbursementAutomation {
           {
             role: "user",
             content: [
-              {
-                type: "image",
-                source: {
-                  type: "base64",
-                  media_type: mediaType,
-                  data: base64Image
-                }
-              },
+              contentItem,
               {
                 type: "text",
                 text: `Please extract the following information from this medical receipt/invoice and return it as a valid JSON object only, with no additional text or markdown formatting:
@@ -1067,16 +1090,25 @@ async function main() {
         {
           type: 'input',
           name: 'receiptPath',
-          message: 'Enter the path to your receipt image:',
+          message: 'Enter the path to your receipt image or PDF:',
           validate: (input) => {
             if (!input) return 'Please provide a valid path';
+            
             // Check if file exists
             try {
               readFileSync(input);
-              return true;
             } catch {
               return 'File not found. Please check the path.';
             }
+            
+            // Check file extension
+            const extension = input.split('.').pop()?.toLowerCase();
+            const supportedTypes = ['jpg', 'jpeg', 'png', 'pdf'];
+            if (!supportedTypes.includes(extension)) {
+              return 'Supported file types: JPG, JPEG, PNG, PDF';
+            }
+            
+            return true;
           }
         }
       ]);
@@ -1085,10 +1117,20 @@ async function main() {
       // Validate command line argument path
       try {
         readFileSync(receiptPath);
-        console.log(`📄 Using receipt: ${receiptPath}`);
+        
+        // Check file extension
+        const extension = receiptPath.split('.').pop()?.toLowerCase();
+        const supportedTypes = ['jpg', 'jpeg', 'png', 'pdf'];
+        if (!supportedTypes.includes(extension)) {
+          console.error(`❌ Unsupported file type: ${extension}`);
+          console.error('Supported file types: JPG, JPEG, PNG, PDF');
+          process.exit(1);
+        }
+        
+        console.log(`📄 Using receipt: ${receiptPath} (${extension.toUpperCase()})`);
       } catch (error) {
         console.error(`❌ File not found: ${receiptPath}`);
-        console.error('Please provide a valid receipt image path.');
+        console.error('Please provide a valid receipt image or PDF path.');
         process.exit(1);
       }
     }

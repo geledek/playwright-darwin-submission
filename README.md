@@ -74,8 +74,8 @@ node benefit-reimbursement-playwright.js
    node benefit-reimbursement-playwright.js
    ```
 
-2. **Provide receipt image (if not provided as argument)**
-   - Enter the path to your receipt image when prompted
+2. **Provide receipt image or PDF (if not provided as argument)**
+   - Enter the path to your receipt image or PDF when prompted
    - Supported formats: JPEG, PNG, PDF
 
 3. **Review extracted data**
