@@ -1,12 +1,48 @@
 {
   "name": "benefit-reimbursement-automation",
   "version": "1.0.0",
-  "description": "Playwright automation tool for benefit reimbursement submissions using AI-powered receipt extraction",
+  "description": "AI-powered automation tool for benefit reimbursement submissions using Playwright and Claude AI",
   "type": "module",
   "main": "benefit-reimbursement-playwright.js",
   "scripts": {
     "start": "node benefit-reimbursement-playwright.js",
+    "dev": "node --inspect benefit-reimbursement-playwright.js",
+    "test": "echo 'No tests specified yet' && exit 0",
+    "setup": "npm install && npx playwright install chrome",
+    "setup:full": "npm run setup && echo 'Setup completed. Please configure your .env file.'",
+    "lint": "echo 'Linting not configured yet'",
+    "format": "echo 'Formatting not configured yet'",
+    "clean": "echo 'Cleanup script not implemented yet'",
+    "validate": "echo 'Validation script not implemented yet'",
     "install-deps": "npm install playwright @anthropic-ai/sdk inquirer dotenv && npx playwright install chrome"
+  },
+  "keywords": [
+    "automation",
+    "playwright",
+    "claude-ai",
+    "benefit-reimbursement",
+    "receipt-processing",
+    "ai-powered",
+    "form-automation",
+    "healthcare",
+    "expense-management",
+    "fuzzy-matching",
+    "pdf-processing",
+    "image-processing"
+  ],
+  "author": "Benefit Automation Team",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/yourusername/benefit-reimbursement-automation.git"
+  },
+  "bugs": {
+    "url": "https://github.com/yourusername/benefit-reimbursement-automation/issues"
+  },
+  "homepage": "https://github.com/yourusername/benefit-reimbursement-automation#readme",
+  "engines": {
+    "node": ">=18.0.0",
+    "npm": ">=8.0.0"
   },
   "dependencies": {
     "playwright": "^1.40.0",
@@ -14,13 +50,24 @@
     "inquirer": "^9.2.0",
     "dotenv": "^16.3.0"
   },
-  "keywords": [
-    "playwright",
-    "automation",
-    "receipt-processing",
-    "ai",
-    "benefit-reimbursement"
-  ],
-  "author": "",
-  "license": "MIT"
+  "devDependencies": {
+    "eslint": "^8.50.0",
+    "prettier": "^3.0.0"
+  },
+  "config": {
+    "supported_formats": ["jpg", "jpeg", "png", "pdf"],
+    "max_file_size": "10MB",
+    "default_timeout": "30000"
+  },
+  "directories": {
+    "src": "./src",
+    "config": "./src/config"
+  },
+  "files": [
+    "benefit-reimbursement-playwright.js",
+    "src/",
+    "README.md",
+    "CLAUDE.md",
+    ".env.example"
+  ]
 }

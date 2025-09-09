@@ -7,8 +7,8 @@ debug-*.png
 # Node modules (if we add package-lock.json)
 node_modules/
 
-# Environment variables (already tracked but good practice)
-# .env
+# Environment variables
+.env
 
 # OS generated files
 .DS_Store

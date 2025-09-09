@@ -11,7 +11,7 @@ dotenv.config();
 const config = {
   benefitWebsite: process.env.BENEFIT_WEBSITE_URL || 'https://benefits.example.com',
   anthropicApiKey: process.env.ANTHROPIC_API_KEY,
-  claudeModel: process.env.CLAUDE_MODEL || 'claude-3-5-sonnet-20241022',
+  claudeModel: process.env.CLAUDE_MODEL || 'claude-sonnet-4-20250514',
   headless: false, // Set to true for production
   slowMo: 100, // Slow down actions for debugging
 };
