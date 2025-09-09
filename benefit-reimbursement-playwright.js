@@ -11,6 +11,7 @@ dotenv.config();
 const config = {
   benefitWebsite: process.env.BENEFIT_WEBSITE_URL || 'https://benefits.example.com',
   anthropicApiKey: process.env.ANTHROPIC_API_KEY,
+  claudeModel: process.env.CLAUDE_MODEL || 'claude-3-5-sonnet-20241022',
   headless: false, // Set to true for production
   slowMo: 100, // Slow down actions for debugging
 };
@@ -25,6 +26,102 @@ class BenefitReimbursementAutomation {
     this.browser = null;
     this.page = null;
     this.extractedData = null;
+  }
+
+  // Helper method for fuzzy string matching
+  fuzzyMatch(target, candidates, threshold = 0.5) {
+    if (!target || !candidates || candidates.length === 0) return null;
+    
+    // Normalize target string
+    const normalizedTarget = target.toLowerCase().trim();
+    const targetWords = normalizedTarget.split(/\s+/);
+    
+    let bestMatch = null;
+    let bestScore = 0;
+    
+    for (const candidate of candidates) {
+      if (!candidate) continue;
+      
+      const normalizedCandidate = candidate.toLowerCase().trim();
+      const candidateWords = normalizedCandidate.split(/\s+/);
+      
+      // Calculate various similarity scores
+      let score = 0;
+      
+      // 1. Exact match gets highest score
+      if (normalizedTarget === normalizedCandidate) {
+        return candidate;
+      }
+      
+      // 2. Check if target is contained in candidate or vice versa
+      if (normalizedCandidate.includes(normalizedTarget) || normalizedTarget.includes(normalizedCandidate)) {
+        score += 0.8;
+      }
+      
+      // 3. Word-by-word matching (handles first/last name order differences)
+      let wordMatches = 0;
+      for (const targetWord of targetWords) {
+        for (const candidateWord of candidateWords) {
+          if (targetWord === candidateWord) {
+            wordMatches++;
+            break;
+          }
+          // Also check partial matches for names
+          if (targetWord.length > 2 && candidateWord.includes(targetWord)) {
+            wordMatches += 0.7;
+            break;
+          }
+          if (candidateWord.length > 2 && targetWord.includes(candidateWord)) {
+            wordMatches += 0.7;
+            break;
+          }
+        }
+      }
+      score += (wordMatches / Math.max(targetWords.length, candidateWords.length)) * 0.7;
+      
+      // 4. Levenshtein distance for similar strings
+      const distance = this.levenshteinDistance(normalizedTarget, normalizedCandidate);
+      const maxLength = Math.max(normalizedTarget.length, normalizedCandidate.length);
+      if (maxLength > 0) {
+        score += (1 - distance / maxLength) * 0.3;
+      }
+      
+      if (score > bestScore && score >= threshold) {
+        bestScore = score;
+        bestMatch = candidate;
+      }
+    }
+    
+    return bestMatch;
+  }
+  
+  // Simple Levenshtein distance implementation
+  levenshteinDistance(str1, str2) {
+    const matrix = [];
+    
+    for (let i = 0; i <= str2.length; i++) {
+      matrix[i] = [i];
+    }
+    
+    for (let j = 0; j <= str1.length; j++) {
+      matrix[0][j] = j;
+    }
+    
+    for (let i = 1; i <= str2.length; i++) {
+      for (let j = 1; j <= str1.length; j++) {
+        if (str2.charAt(i - 1) === str1.charAt(j - 1)) {
+          matrix[i][j] = matrix[i - 1][j - 1];
+        } else {
+          matrix[i][j] = Math.min(
+            matrix[i - 1][j - 1] + 1,
+            matrix[i][j - 1] + 1,
+            matrix[i - 1][j] + 1
+          );
+        }
+      }
+    }
+    
+    return matrix[str2.length][str1.length];
   }
 
   async initialize() {
@@ -329,7 +426,7 @@ class BenefitReimbursementAutomation {
       
       // Call Claude API with vision capabilities
       const response = await anthropic.messages.create({
-        model: "claude-3-5-sonnet-20241022",
+        model: config.claudeModel,
         max_tokens: 1024,
         messages: [
           {
@@ -345,20 +442,27 @@ class BenefitReimbursementAutomation {
               },
               {
                 type: "text",
-                text: `Please extract the following information from this receipt image and return it as a valid JSON object only, with no additional text or markdown formatting:
+                text: `Please extract the following information from this medical receipt/invoice and return it as a valid JSON object only, with no additional text or markdown formatting:
 
 {
-  "merchant_name": "Name of the store/merchant",
-  "date": "Purchase date in YYYY-MM-DD format",
-  "total_amount": "Total amount as a number",
-  "tax_amount": "Tax amount as a number or null",
-  "items": [{"name": "item name", "price": "price as number"}],
-  "payment_method": "Credit card, cash, etc. or null",
-  "receipt_number": "Receipt/transaction number or null",
-  "currency": "Currency code (USD, EUR, etc.)"
+  "claimant": "Name of the patient (usually in upper portion, before address)",
+  "type_of_claim": "MSA - Medical Claim" (or "MSA - Physiotherapy" if it's physiotherapy-related),
+  "clinic_provider_name": "Name of the clinic/medical provider/merchant (usually in header)",
+  "receipt_date_dd": "Day as 2-digit string (e.g., '15')",
+  "receipt_date_mm": "Month as 2-digit string (e.g., '03')",
+  "receipt_date_yyyy": "Year as 4-digit string (e.g., '2025')",
+  "receipt_amount": "Total amount including tax/GST as a number",
+  "receipt_number": "Invoice or receipt number"
 }
 
-If any field is not visible or unclear, set it to null. Return ONLY the JSON object, no explanations.`
+Rules:
+- For claimant: Look for patient name usually in upper portion before address
+- For type_of_claim: Default to "MSA - Medical Claim", use "MSA - Physiotherapy" only if clearly physiotherapy
+- For clinic_provider_name: Look for business/clinic name in header/letterhead
+- For date: Split into separate DD, MM, YYYY fields as 2-digit/4-digit strings
+- For amount: Include total with taxes/GST
+- If any field is not visible or unclear, set it to null
+- Return ONLY the JSON object, no explanations or markdown`
               }
             ]
           }
@@ -456,40 +560,250 @@ If any field is not visible or unclear, set it to null. Return ONLY the JSON obj
       // Wait a moment for file upload to process
       await this.page.waitForTimeout(1000);
       
-      // Fill form fields based on extracted data
-      // Adjust selectors based on your specific form
-      if (this.extractedData.merchant_name) {
-        await this.page.fill('input[name*="merchant"], input[name*="vendor"], input[placeholder*="merchant" i]', 
-          this.extractedData.merchant_name);
+      // Fill form fields based on extracted data with semantic matching
+      console.log('📋 Filling form with extracted data:', this.extractedData);
+      
+      // STEP 1: Fill Claimant field FIRST (required to unlock other fields)
+      console.log('👤 Filling claimant field...');
+      try {
+        // Find the darwin-select for claimant
+        const claimantDarwinSelect = this.page.locator('darwin-select#claimant-0');
+        await claimantDarwinSelect.waitFor({ timeout: 5000 });
+        
+        // Click on the darwin-select container to open dropdown
+        const claimantContainer = claimantDarwinSelect.locator('.darwin-select-container');
+        await claimantContainer.click();
+        await this.page.waitForTimeout(1000);
+        
+        // Wait for dropdown options to appear - they should be in the animated-drop-down
+        const dropdownContainer = claimantDarwinSelect.locator('.animated-drop-down');
+        await dropdownContainer.waitFor({ state: 'visible', timeout: 5000 });
+        
+        // Debug: Check what's actually in the dropdown
+        const dropdownHTML = await dropdownContainer.innerHTML();
+        console.log('🔍 Dropdown HTML:', dropdownHTML.substring(0, 500));
+        
+        // Try multiple option selectors - be more flexible
+        let options = null;
+        const possibleSelectors = [
+          '[role="option"]',
+          '.option', 
+          '.select-option',
+          'div[tabindex="0"]',
+          'div[role="button"]',
+          'div.option-item',
+          'li',
+          'div:has-text("")' // Any div with text content
+        ];
+        
+        for (const selector of possibleSelectors) {
+          try {
+            const testOptions = dropdownContainer.locator(selector);
+            const count = await testOptions.count();
+            if (count > 0) {
+              console.log(`✅ Found ${count} options using selector: ${selector}`);
+              options = testOptions;
+              break;
+            }
+          } catch (e) {
+            // Continue trying other selectors
+          }
+        }
+        
+        if (!options) {
+          console.log('⚠️ No options found, trying to get all child elements...');
+          options = dropdownContainer.locator('> *');
+        }
+        
+        await options.first().waitFor({ timeout: 3000 });
+        
+        // Get all option texts for fuzzy matching
+        const optionElements = await options.all();
+        const optionTexts = [];
+        for (const option of optionElements) {
+          const text = await option.textContent();
+          if (text && text.trim()) {
+            optionTexts.push(text.trim());
+          }
+        }
+        
+        console.log('📋 Available claimant options:', optionTexts);
+        
+        // Use fuzzy matching to find the best claimant match
+        let selectedOption = null;
+        if (this.extractedData.claimant && optionTexts.length > 0) {
+          const bestMatch = this.fuzzyMatch(this.extractedData.claimant, optionTexts, 0.4);
+          if (bestMatch) {
+            console.log(`🎯 Fuzzy match found: "${this.extractedData.claimant}" → "${bestMatch}"`);
+            selectedOption = options.filter({ hasText: bestMatch }).first();
+          } else {
+            console.log(`⚠️ No good match found for "${this.extractedData.claimant}", using first option`);
+            selectedOption = options.first();
+          }
+        } else {
+          selectedOption = options.first();
+        }
+        
+        await selectedOption.click();
+        
+        await this.page.waitForTimeout(2000); // Wait for form to update
+        console.log('✅ Claimant field selected');
+      } catch (error) {
+        console.log('⚠️ Could not fill claimant field:', error.message);
+        console.log('⚠️ Continuing anyway...');
       }
       
-      if (this.extractedData.date) {
-        await this.page.fill('input[type="date"], input[name*="date"], input[placeholder*="date" i]', 
-          this.extractedData.date);
+      // STEP 2: Fill Type of Claim SECOND (required to unlock other fields)
+      console.log('🏥 Filling claim type field...');
+      try {
+        // Wait a moment for the claim type dropdown to become enabled after claimant selection
+        await this.page.waitForTimeout(3000);
+        
+        // Find the darwin-select for claim type
+        const claimTypeDarwinSelect = this.page.locator('darwin-select#claimType-0');
+        await claimTypeDarwinSelect.waitFor({ timeout: 5000 });
+        
+        // Click on the darwin-select container to open dropdown
+        const claimTypeContainer = claimTypeDarwinSelect.locator('.darwin-select-container');
+        await claimTypeContainer.click();
+        await this.page.waitForTimeout(1000);
+        
+        // Wait for dropdown options to appear
+        const claimTypeDropdownContainer = claimTypeDarwinSelect.locator('.animated-drop-down');
+        await claimTypeDropdownContainer.waitFor({ state: 'visible', timeout: 3000 });
+        
+        // Look for options within the dropdown
+        const claimTypeOptions = claimTypeDropdownContainer.locator('[role="option"], .option, .select-option');
+        await claimTypeOptions.first().waitFor({ timeout: 3000 });
+        
+        // Get all option texts for fuzzy matching
+        const claimTypeElements = await claimTypeOptions.all();
+        const claimTypeTexts = [];
+        for (const option of claimTypeElements) {
+          const text = await option.textContent();
+          if (text && text.trim()) {
+            claimTypeTexts.push(text.trim());
+          }
+        }
+        
+        console.log('📋 Available claim type options:', claimTypeTexts);
+        
+        // Use fuzzy matching to find the best claim type match
+        let selectedClaimType = null;
+        if (this.extractedData.type_of_claim && claimTypeTexts.length > 0) {
+          const bestMatch = this.fuzzyMatch(this.extractedData.type_of_claim, claimTypeTexts, 0.3);
+          if (bestMatch) {
+            console.log(`🎯 Fuzzy match found: "${this.extractedData.type_of_claim}" → "${bestMatch}"`);
+            selectedClaimType = claimTypeOptions.filter({ hasText: bestMatch }).first();
+          } else {
+            // Try to find medical-related option with fuzzy matching
+            const medicalMatch = this.fuzzyMatch('MSA Medical', claimTypeTexts, 0.3);
+            if (medicalMatch) {
+              console.log(`🏥 Using medical fallback: "${medicalMatch}"`);
+              selectedClaimType = claimTypeOptions.filter({ hasText: medicalMatch }).first();
+            } else {
+              console.log('⚠️ No medical match found, using first option');
+              selectedClaimType = claimTypeOptions.first();
+            }
+          }
+        } else {
+          // Default to medical option using fuzzy matching
+          const medicalMatch = this.fuzzyMatch('MSA Medical', claimTypeTexts, 0.3);
+          if (medicalMatch) {
+            selectedClaimType = claimTypeOptions.filter({ hasText: medicalMatch }).first();
+          } else {
+            selectedClaimType = claimTypeOptions.first();
+          }
+        }
+        
+        await selectedClaimType.click();
+        
+        await this.page.waitForTimeout(3000); // Wait for form to update after selection
+        console.log('✅ Claim type field selected');
+      } catch (error) {
+        console.log('⚠️ Could not fill claim type field:', error.message);
+        console.log('⚠️ Continuing anyway...');
       }
       
-      if (this.extractedData.total_amount) {
-        await this.page.fill('input[name*="amount"], input[name*="total"], input[placeholder*="amount" i]', 
-          String(this.extractedData.total_amount));
-      }
-      
-      if (this.extractedData.receipt_number) {
-        const receiptField = await this.page.locator('input[name*="receipt"], input[name*="transaction"], input[placeholder*="receipt" i]').first();
-        if (await receiptField.count() > 0) {
-          await receiptField.fill(this.extractedData.receipt_number);
+      // 3. Fill Receipt Amount
+      if (this.extractedData.receipt_amount) {
+        console.log('💰 Filling receipt amount...');
+        try {
+          const amountField = this.page.locator('#receipt-amount-0 input, input[id*="receipt-amount"], darwin-input[id*="receipt-amount"] input');
+          await amountField.fill(String(this.extractedData.receipt_amount));
+          console.log('✅ Receipt amount filled');
+        } catch (error) {
+          console.log('⚠️ Could not fill receipt amount:', error.message);
         }
       }
       
-      // Handle currency if field exists
-      if (this.extractedData.currency) {
-        const currencyField = await this.page.locator('select[name*="currency"], input[name*="currency"]').first();
-        if (await currencyField.count() > 0) {
-          const tagName = await currencyField.evaluate(el => el.tagName);
-          if (tagName === 'SELECT') {
-            await currencyField.selectOption(this.extractedData.currency);
-          } else {
-            await currencyField.fill(this.extractedData.currency);
+      // 4. Handle date fields (DD, MM, YYYY)
+      if (this.extractedData.receipt_date_dd || this.extractedData.receipt_date_mm || this.extractedData.receipt_date_yyyy) {
+        console.log('📅 Filling date fields...');
+        try {
+          // Look for date input fields - may need to be customized based on actual form structure
+          if (this.extractedData.receipt_date_dd) {
+            const dayField = this.page.locator('input[name*="day"], input[placeholder*="DD"], select[name*="day"]').first();
+            if (await dayField.count() > 0) {
+              await dayField.fill(this.extractedData.receipt_date_dd);
+            }
           }
+          
+          if (this.extractedData.receipt_date_mm) {
+            const monthField = this.page.locator('input[name*="month"], input[placeholder*="MM"], select[name*="month"]').first();
+            if (await monthField.count() > 0) {
+              await monthField.fill(this.extractedData.receipt_date_mm);
+            }
+          }
+          
+          if (this.extractedData.receipt_date_yyyy) {
+            const yearField = this.page.locator('input[name*="year"], input[placeholder*="YYYY"], select[name*="year"]').first();
+            if (await yearField.count() > 0) {
+              await yearField.fill(this.extractedData.receipt_date_yyyy);
+            }
+          }
+          
+          console.log('✅ Date fields filled');
+        } catch (error) {
+          console.log('⚠️ Could not fill date fields:', error.message);
+        }
+      }
+      
+      // 5. Fill Receipt Number (AVOID receipt amount field)
+      if (this.extractedData.receipt_number) {
+        console.log('🧾 Filling receipt number...');
+        try {
+          // Be very specific to avoid the receipt amount field
+          const receiptNumberField = this.page.locator(
+            'input[id*="receipt-number"]:not([id*="amount"]), ' +
+            'input[name*="receipt"]:not([name*="amount"]), ' +
+            'input[placeholder*="receipt number" i], ' +
+            'input[placeholder*="invoice" i], ' +
+            'input[label*="receipt number" i]'
+          ).first();
+          
+          if (await receiptNumberField.count() > 0) {
+            await receiptNumberField.fill(String(this.extractedData.receipt_number));
+            console.log('✅ Receipt number filled');
+          } else {
+            console.log('⚠️ Receipt number field not found - may not exist in this form');
+          }
+        } catch (error) {
+          console.log('⚠️ Could not fill receipt number:', error.message);
+        }
+      }
+      
+      // 6. Add clinic/provider info in description or notes field if available
+      if (this.extractedData.clinic_provider_name) {
+        console.log('🏥 Filling provider information...');
+        try {
+          const descriptionField = this.page.locator('textarea[name*="description"], textarea[name*="notes"], input[name*="provider"]').first();
+          if (await descriptionField.count() > 0) {
+            await descriptionField.fill(`Provider: ${this.extractedData.clinic_provider_name}`);
+            console.log('✅ Provider information filled');
+          }
+        } catch (error) {
+          console.log('⚠️ Could not fill provider information:', error.message);
         }
       }
       
