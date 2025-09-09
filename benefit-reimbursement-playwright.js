@@ -446,7 +446,7 @@ class BenefitReimbursementAutomation {
 
 {
   "claimant": "Name of the patient (usually in upper portion, before address)",
-  "type_of_claim": "MSA - Medical Claim" (or "MSA - Physiotherapy" if it's physiotherapy-related),
+  "type_of_claim": "Medical Expense" (or "MSA - Physiotherapy" if it's physiotherapy-related),
   "clinic_provider_name": "Name of the clinic/medical provider/merchant (usually in header)",
   "receipt_date_dd": "Day as 2-digit string (e.g., '15')",
   "receipt_date_mm": "Month as 2-digit string (e.g., '03')",
@@ -457,7 +457,7 @@ class BenefitReimbursementAutomation {
 
 Rules:
 - For claimant: Look for patient name usually in upper portion before address
-- For type_of_claim: Default to "MSA - Medical Claim", use "MSA - Physiotherapy" only if clearly physiotherapy
+- For type_of_claim: Default to "Medical Expenses", use "MSA - Physiotherapy" only if clearly physiotherapy
 - For clinic_provider_name: Look for business/clinic name in header/letterhead
 - For date: Split into separate DD, MM, YYYY fields as 2-digit/4-digit strings
 - For amount: Include total with taxes/GST
@@ -670,10 +670,44 @@ Rules:
         
         // Wait for dropdown options to appear
         const claimTypeDropdownContainer = claimTypeDarwinSelect.locator('.animated-drop-down');
-        await claimTypeDropdownContainer.waitFor({ state: 'visible', timeout: 3000 });
+        await claimTypeDropdownContainer.waitFor({ state: 'visible', timeout: 5000 });
         
-        // Look for options within the dropdown
-        const claimTypeOptions = claimTypeDropdownContainer.locator('[role="option"], .option, .select-option');
+        // Debug: Check what's actually in the claim type dropdown
+        const claimTypeDropdownHTML = await claimTypeDropdownContainer.innerHTML();
+        console.log('🔍 Claim type dropdown HTML:', claimTypeDropdownHTML.substring(0, 500));
+        
+        // Try multiple option selectors - be more flexible for claim type
+        let claimTypeOptions = null;
+        const possibleClaimTypeSelectors = [
+          '[role="option"]',
+          '.option', 
+          '.select-option',
+          'div[tabindex="0"]',
+          'div[role="button"]',
+          'div.option-item',
+          'li',
+          'div:has-text("")' // Any div with text content
+        ];
+        
+        for (const selector of possibleClaimTypeSelectors) {
+          try {
+            const testOptions = claimTypeDropdownContainer.locator(selector);
+            const count = await testOptions.count();
+            if (count > 0) {
+              console.log(`✅ Found ${count} claim type options using selector: ${selector}`);
+              claimTypeOptions = testOptions;
+              break;
+            }
+          } catch (e) {
+            // Continue trying other selectors
+          }
+        }
+        
+        if (!claimTypeOptions) {
+          console.log('⚠️ No claim type options found, trying to get all child elements...');
+          claimTypeOptions = claimTypeDropdownContainer.locator('> *');
+        }
+        
         await claimTypeOptions.first().waitFor({ timeout: 3000 });
         
         // Get all option texts for fuzzy matching
@@ -696,22 +730,24 @@ Rules:
             console.log(`🎯 Fuzzy match found: "${this.extractedData.type_of_claim}" → "${bestMatch}"`);
             selectedClaimType = claimTypeOptions.filter({ hasText: bestMatch }).first();
           } else {
-            // Try to find medical-related option with fuzzy matching
-            const medicalMatch = this.fuzzyMatch('MSA Medical', claimTypeTexts, 0.3);
+            // Try to find Medical Expense option with fuzzy matching
+            const medicalMatch = this.fuzzyMatch('Medical Expense', claimTypeTexts, 0.3);
             if (medicalMatch) {
-              console.log(`🏥 Using medical fallback: "${medicalMatch}"`);
+              console.log(`🏥 Using Medical Expense fallback: "${medicalMatch}"`);
               selectedClaimType = claimTypeOptions.filter({ hasText: medicalMatch }).first();
             } else {
-              console.log('⚠️ No medical match found, using first option');
+              console.log('⚠️ No Medical Expense match found, using first option');
               selectedClaimType = claimTypeOptions.first();
             }
           }
         } else {
-          // Default to medical option using fuzzy matching
-          const medicalMatch = this.fuzzyMatch('MSA Medical', claimTypeTexts, 0.3);
+          // Default to Medical Expense option using fuzzy matching
+          const medicalMatch = this.fuzzyMatch('Medical Expense', claimTypeTexts, 0.3);
           if (medicalMatch) {
+            console.log(`🏥 Using default Medical Expense: "${medicalMatch}"`);
             selectedClaimType = claimTypeOptions.filter({ hasText: medicalMatch }).first();
           } else {
+            console.log('⚠️ No Medical Expense found, using first option');
             selectedClaimType = claimTypeOptions.first();
           }
         }
@@ -725,7 +761,33 @@ Rules:
         console.log('⚠️ Continuing anyway...');
       }
       
-      // 3. Fill Receipt Amount
+      // 3. Fill Clinic/Provider Name
+      if (this.extractedData.clinic_provider_name) {
+        console.log('🏥 Filling clinic/provider name...');
+        try {
+          // Look for input field near "Clinic/Provider Name" text
+          const clinicField = this.page.locator(
+            'input[name*="clinic"], ' +
+            'input[name*="provider"], ' +
+            'input[placeholder*="clinic" i], ' +
+            'input[placeholder*="provider" i], ' +
+            'darwin-input:near(:text("Clinic/Provider Name")) input, ' +
+            ':text("Clinic/Provider Name") + * input, ' +
+            ':text("Clinic/Provider Name") ~ input'
+          ).first();
+          
+          if (await clinicField.count() > 0) {
+            await clinicField.fill(this.extractedData.clinic_provider_name);
+            console.log('✅ Clinic/Provider name filled');
+          } else {
+            console.log('⚠️ Clinic/Provider name field not found');
+          }
+        } catch (error) {
+          console.log('⚠️ Could not fill clinic/provider name:', error.message);
+        }
+      }
+      
+      // 4. Fill Receipt Amount
       if (this.extractedData.receipt_amount) {
         console.log('💰 Filling receipt amount...');
         try {
@@ -737,7 +799,7 @@ Rules:
         }
       }
       
-      // 4. Handle date fields (DD, MM, YYYY)
+      // 5. Handle date fields (DD, MM, YYYY)
       if (this.extractedData.receipt_date_dd || this.extractedData.receipt_date_mm || this.extractedData.receipt_date_yyyy) {
         console.log('📅 Filling date fields...');
         try {
@@ -769,31 +831,38 @@ Rules:
         }
       }
       
-      // 5. Fill Receipt Number (AVOID receipt amount field)
+      // 6. Fill Receipt Number (using darwin-input#receipt-number-0)
       if (this.extractedData.receipt_number) {
         console.log('🧾 Filling receipt number...');
         try {
-          // Be very specific to avoid the receipt amount field
-          const receiptNumberField = this.page.locator(
-            'input[id*="receipt-number"]:not([id*="amount"]), ' +
-            'input[name*="receipt"]:not([name*="amount"]), ' +
-            'input[placeholder*="receipt number" i], ' +
-            'input[placeholder*="invoice" i], ' +
-            'input[label*="receipt number" i]'
-          ).first();
+          // Target the specific darwin-input element for receipt number
+          const receiptNumberField = this.page.locator('darwin-input#receipt-number-0 input');
           
-          if (await receiptNumberField.count() > 0) {
-            await receiptNumberField.fill(String(this.extractedData.receipt_number));
-            console.log('✅ Receipt number filled');
+          // Fallback selectors if the specific ID doesn't work
+          if (await receiptNumberField.count() === 0) {
+            console.log('⚠️ Primary receipt number field not found, trying alternatives...');
+            const alternativeField = this.page.locator(
+              'darwin-input[id*="receipt-number"] input, ' +
+              'input[name*="receipt"]:not([name*="amount"]), ' +
+              'input[placeholder*="receipt" i]:not([placeholder*="amount" i])'
+            ).first();
+            
+            if (await alternativeField.count() > 0) {
+              await alternativeField.fill(String(this.extractedData.receipt_number));
+              console.log('✅ Receipt number filled (using alternative selector)');
+            } else {
+              console.log('⚠️ Receipt number field not found - may not exist in this form');
+            }
           } else {
-            console.log('⚠️ Receipt number field not found - may not exist in this form');
+            await receiptNumberField.fill(String(this.extractedData.receipt_number));
+            console.log('✅ Receipt number filled (using darwin-input#receipt-number-0)');
           }
         } catch (error) {
           console.log('⚠️ Could not fill receipt number:', error.message);
         }
       }
       
-      // 6. Add clinic/provider info in description or notes field if available
+      // 7. Add clinic/provider info in description or notes field if available
       if (this.extractedData.clinic_provider_name) {
         console.log('🏥 Filling provider information...');
         try {
