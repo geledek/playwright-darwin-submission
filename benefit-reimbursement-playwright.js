@@ -54,13 +54,24 @@ class BenefitReimbursementAutomation {
     console.log('🔐 Navigating to benefit website...');
     
     try {
-      // Navigate to benefit website - with persistent context, authentication should be automatic
+      // Navigate to benefit website - use domcontentloaded instead of networkidle
       await this.page.goto(config.benefitWebsite, { 
-        waitUntil: 'networkidle',
-        timeout: 60000 // Increased timeout for initial navigation
+        waitUntil: 'domcontentloaded', // More reliable than networkidle
+        timeout: 60000
       });
       
+      // Wait a bit for the page to settle
+      await this.page.waitForTimeout(2000);
+      
+      // Verify page loaded by checking for common elements or URL pattern
+      await this.page.waitForFunction(() => {
+        return document.readyState === 'complete' || 
+               window.location.href.includes('RewardCentre') ||
+               document.body.innerHTML.length > 1000;
+      }, { timeout: 30000 });
+      
       console.log('✅ Successfully navigated to benefit website!');
+      console.log(`📍 Final URL: ${this.page.url()}`);
     } catch (error) {
       console.error('❌ Navigation failed:', error);
       console.log('💡 Please check the BENEFIT_WEBSITE_URL in your .env file');
@@ -69,29 +80,235 @@ class BenefitReimbursementAutomation {
   }
 
   async navigateToReimbursementForm() {
-    console.log('📍 Navigating to reimbursement form...');
+    console.log('📍 Navigating to SpendingAccount...');
     
     try {
-      // Click on reimbursement/claims tab
-      // Adjust selectors based on your specific website
-      const reimbursementTab = await this.page.locator(
-        'a:has-text("Reimbursement"), button:has-text("Claims"), nav >> text="Submit Claim"'
-      ).first();
-      await reimbursementTab.click();
+      // Navigate to SpendingAccount by replacing "Home" with "SpendingAccount" in URL
+      const currentUrl = this.page.url();
+      console.log(`📍 Current URL before navigation: ${currentUrl}`);
       
-      // Wait for page to load
-      await this.page.waitForLoadState('networkidle');
+      // Try multiple URL replacement patterns
+      let spendingAccountUrl = currentUrl.replace(/\/Home$/i, '/SpendingAccount');
       
-      // Click on create new form/claim button
-      const newFormButton = await this.page.locator(
-        'button:has-text("New Claim"), button:has-text("Submit New"), a:has-text("Create Reimbursement")'
-      ).first();
-      await newFormButton.click();
+      // If that didn't work, try other patterns
+      if (spendingAccountUrl === currentUrl) {
+        spendingAccountUrl = currentUrl.replace(/Home/i, 'SpendingAccount');
+      }
       
-      // Wait for form to appear
-      await this.page.waitForSelector('form', { timeout: 10000 });
+      // If still no change, try with hash
+      if (spendingAccountUrl === currentUrl) {
+        spendingAccountUrl = currentUrl.replace(/#\/Home/i, '#/SpendingAccount');
+      }
       
-      console.log('✅ Navigated to reimbursement form!');
+      console.log(`📍 Target URL: ${spendingAccountUrl}`);
+      
+      // Navigate with more flexible wait condition
+      try {
+        await this.page.goto(spendingAccountUrl, { 
+          waitUntil: 'domcontentloaded',
+          timeout: 30000 
+        });
+        
+        // Wait for page to settle
+        await this.page.waitForTimeout(2000);
+        
+        console.log('✅ Navigated to SpendingAccount!');
+        console.log(`📍 Final URL: ${this.page.url()}`);
+      } catch (navError) {
+        console.log(`⚠️ Navigation failed: ${navError.message}`);
+        console.log('🔄 Trying alternative navigation method...');
+        
+        // Try clicking on SpendingAccount link instead
+        try {
+          const spendingLink = this.page.locator('a:has-text("SpendingAccount"), [href*="SpendingAccount"]').first();
+          await spendingLink.click();
+          await this.page.waitForTimeout(3000);
+          console.log('✅ Navigated via link click!');
+        } catch (clickError) {
+          console.log(`⚠️ Link click also failed: ${clickError.message}`);
+          console.log('📍 Continuing with current page...');
+        }
+      }
+      
+      console.log('🔍 Looking for Make a Claim button...');
+      
+      // First, let's debug what's on the page
+      console.log('🔍 Debugging: Checking page content...');
+      const pageContent = await this.page.content();
+      console.log(`📄 Page contains "add-claim-button": ${pageContent.includes('add-claim-button')}`);
+      console.log(`📄 Page contains "Make a Claim": ${pageContent.includes('Make a Claim')}`);
+      
+      // Wait for the page to fully settle
+      await this.page.waitForTimeout(5000);
+      console.log('⏳ Waited 5 seconds for page to settle...');
+      
+      // Try to find the button with multiple approaches
+      let makeClaimButton = null;
+      let buttonFound = false;
+      
+      // Approach 1: Direct ID selector
+      try {
+        console.log('🔍 Trying direct ID selector: #add-claim-button');
+        makeClaimButton = this.page.locator('#add-claim-button');
+        await makeClaimButton.waitFor({ timeout: 5000, state: 'visible' });
+        buttonFound = true;
+        console.log('✅ Found button with ID selector!');
+      } catch (error) {
+        console.log('⚠️ ID selector failed:', error.message);
+      }
+      
+      // Approach 2: Button with class and text
+      if (!buttonFound) {
+        try {
+          console.log('🔍 Trying button with class and text...');
+          makeClaimButton = this.page.locator('button.btn.btn-primary').filter({ hasText: /make.*claim/i });
+          await makeClaimButton.waitFor({ timeout: 5000, state: 'visible' });
+          buttonFound = true;
+          console.log('✅ Found button with class and text!');
+        } catch (error) {
+          console.log('⚠️ Class and text selector failed:', error.message);
+        }
+      }
+      
+      // Approach 3: Any button containing the text
+      if (!buttonFound) {
+        try {
+          console.log('🔍 Trying any button with Make a Claim text...');
+          makeClaimButton = this.page.locator('button').filter({ hasText: 'Make a Claim' });
+          await makeClaimButton.waitFor({ timeout: 5000, state: 'visible' });
+          buttonFound = true;
+          console.log('✅ Found button with text filter!');
+        } catch (error) {
+          console.log('⚠️ Text filter selector failed:', error.message);
+        }
+      }
+      
+      if (!buttonFound) {
+        console.log('❌ No Make a Claim button found. Listing all buttons on page:');
+        const allButtons = await this.page.locator('button').all();
+        for (let i = 0; i < Math.min(allButtons.length, 10); i++) {
+          const buttonText = await allButtons[i].textContent();
+          const buttonId = await allButtons[i].getAttribute('id');
+          const buttonClass = await allButtons[i].getAttribute('class');
+          console.log(`Button ${i}: id="${buttonId}", class="${buttonClass}", text="${buttonText}"`);
+        }
+        throw new Error('Make a Claim button not found after trying multiple approaches');
+      }
+      
+      console.log('✅ Found Make a Claim button!');
+      
+      // Ensure button is ready for interaction
+      await makeClaimButton.scrollIntoViewIfNeeded();
+      await this.page.waitForTimeout(1000); // Brief pause
+      
+      // Try multiple click methods to ensure success
+      let clickSuccessful = false;
+      
+      // Method 1: Standard click
+      try {
+        console.log('🖱️ Attempting standard click...');
+        await makeClaimButton.click({ timeout: 5000 });
+        clickSuccessful = true;
+        console.log('✅ Standard click completed!');
+      } catch (error) {
+        console.log('⚠️ Standard click failed:', error.message);
+      }
+      
+      // Method 2: Force click if standard failed
+      if (!clickSuccessful) {
+        try {
+          console.log('🖱️ Attempting force click...');
+          await makeClaimButton.click({ force: true, timeout: 5000 });
+          clickSuccessful = true;
+          console.log('✅ Force click completed!');
+        } catch (error) {
+          console.log('⚠️ Force click failed:', error.message);
+        }
+      }
+      
+      // Method 3: JavaScript click if others failed
+      if (!clickSuccessful) {
+        try {
+          console.log('🖱️ Attempting JavaScript click...');
+          await makeClaimButton.evaluate(button => button.click());
+          clickSuccessful = true;
+          console.log('✅ JavaScript click completed!');
+        } catch (error) {
+          console.log('⚠️ JavaScript click failed:', error.message);
+        }
+      }
+      
+      if (!clickSuccessful) {
+        throw new Error('All click methods failed');
+      }
+      
+      console.log('⏳ Waiting for overlay to appear after click...');
+      
+      // Wait for the Make a Claim overlay to appear with more comprehensive checks
+      let overlayFound = false;
+      
+      // Check 1: Look for overlay-content
+      try {
+        console.log('🔍 Checking for .overlay-content...');
+        await this.page.waitForSelector('.overlay-content', { timeout: 8000, state: 'visible' });
+        overlayFound = true;
+        console.log('✅ Make a Claim overlay appeared!');
+        
+        // Verify the overlay title
+        try {
+          const overlayTitle = await this.page.locator('.overlay-title').textContent({ timeout: 3000 });
+          if (overlayTitle && overlayTitle.includes('Make a Claim')) {
+            console.log('✅ Confirmed: Make a Claim form is open!');
+          }
+        } catch {
+          console.log('⚠️ Could not verify overlay title, but overlay is present');
+        }
+      } catch (error) {
+        console.log('⚠️ .overlay-content not found:', error.message);
+      }
+      
+      // Check 2: Look for claim-edit-overlay if first check failed
+      if (!overlayFound) {
+        try {
+          console.log('🔍 Checking for claim-edit-overlay...');
+          await this.page.waitForSelector('claim-edit-overlay', { timeout: 8000, state: 'visible' });
+          overlayFound = true;
+          console.log('✅ Claim edit overlay found!');
+        } catch (error) {
+          console.log('⚠️ claim-edit-overlay not found:', error.message);
+        }
+      }
+      
+      // Check 3: Look for any form-like content that might have appeared
+      if (!overlayFound) {
+        try {
+          console.log('🔍 Checking for any form elements...');
+          await this.page.waitForSelector('input[id*="receipt-amount"], select[id*="claimant"], .claim-form-container', { timeout: 5000 });
+          overlayFound = true;
+          console.log('✅ Form elements detected - overlay likely opened!');
+        } catch (error) {
+          console.log('⚠️ No form elements found:', error.message);
+        }
+      }
+      
+      // Final check: Compare page content before/after
+      if (!overlayFound) {
+        console.log('⚠️ No overlay detected. Checking if page content changed...');
+        const newPageContent = await this.page.content();
+        if (newPageContent.includes('Make a Claim') && newPageContent.includes('overlay')) {
+          console.log('✅ Page content suggests overlay opened (content-based detection)');
+          overlayFound = true;
+        } else {
+          console.log('❌ No indication that overlay opened');
+          // Take screenshot for debugging
+          await this.page.screenshot({ path: 'debug-after-click.png' });
+          console.log('📸 Debug screenshot saved as debug-after-click.png');
+        }
+      }
+      
+      if (!overlayFound) {
+        throw new Error('Make a Claim overlay did not appear after clicking button');
+      }
     } catch (error) {
       console.error('❌ Navigation failed:', error);
       throw error;
