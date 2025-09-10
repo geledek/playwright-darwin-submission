@@ -67,7 +67,32 @@ node benefit-reimbursement-playwright.js /path/to/medical-bill.pdf
 
 # Or without arguments (will prompt for path)
 node benefit-reimbursement-playwright.js
+
+# Using npm scripts
+npm start                           # Run original script
+npm run start:refactored           # Run refactored modular version
 ```
+
+## 🧪 Development & Testing
+
+### Test with Mock Data (No LLM Required)
+```bash
+# Interactive test mode with mock invoice data
+npm test
+
+# Quick test with specific mock data
+npm run test:medical          # Test medical expense
+npm run test:physio          # Test physiotherapy claim
+
+# Test all mock scenarios
+npm run test:batch
+```
+
+### Development Testing Benefits
+- **No API costs**: Test without using Claude AI credits
+- **Fast iteration**: Quick testing of form automation logic  
+- **Consistent data**: Reproducible test scenarios
+- **Edge cases**: Different name formats and claim types
 
 ## 📖 Usage Guide
 
